@@ -1,5 +1,41 @@
 import { describe, it, expect } from 'vitest';
-import { isPhotoSrc, nextState, transformCss, isSideways, actionForKey } from '../../scripts/agis-photo-rotate.user.js';
+import {
+  isTargetPath,
+  isPhotoSrc,
+  nextState,
+  transformCss,
+  isSideways,
+  actionForKey,
+} from '../../scripts/agis-photo-rotate.user.js';
+
+describe('isTargetPath', () => {
+  const path = (url) => new URL(url).pathname;
+
+  it.each([
+    'https://agis.berrycash.ru/admin/agis2/core/file/4218127/show-file',
+    'https://agis.berrycash.ru/admin/user/90847844/file/list',
+    'https://agis.berrycash.ru/admin/user/90847844/file/list?filter%5B_page%5D=2',
+    'https://agis.volgazaim.ru/imgproxy/iKF1yhZfJCKw5njE5PVQmXYhNP4eyBori6OMbwD9DD4/raw:1/exp:1796321144/czM6Ly9wcm9kLWJlbGthY3JlZGl0LnJ1L3VwbG9hZHMvYjk2MTNkOTdjNGMwNTJiMjc4MzhkOWRhMzYyMGViYjIuanBlZw',
+  ])('целевая страница: %s', (url) => {
+    expect(isTargetPath(path(url))).toBe(true);
+  });
+
+  it.each([
+    'https://agis.berrycash.ru/admin/agis2/core/file/list',
+    'https://agis.berrycash.ru/admin/agis2/core/file/4218127/show-file-preview',
+    'https://agis.berrycash.ru/admin/agis2/core/file/4218127/edit',
+    'https://agis.berrycash.ru/admin/user/90847844/edit',
+    'https://agis.berrycash.ru/admin/user/90847844/file/4218127/edit',
+    'https://agis.berrycash.ru/admin/agis2/core/user/profile',
+    'https://agis.berrycash.ru/imgproxy/',
+  ])('не целевая: %s', (url) => {
+    expect(isTargetPath(path(url))).toBe(false);
+  });
+
+  it('не строка', () => {
+    expect(isTargetPath(undefined)).toBe(false);
+  });
+});
 
 describe('isPhotoSrc', () => {
   it('превью из списка файлов', () => {
