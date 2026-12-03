@@ -1,29 +1,40 @@
 // ==UserScript==
 // @name         AGIS - rotate / mirror client photos
 // @namespace    agis.photo.rotate
-// @version      1.0
-// @description  Поворот на 90° влево/вправо и отражение фото клиента: превью в списке файлов и вкладка «Показать файл» (imgproxy). Только отображение — файл в S3 не меняется.
-// @match        https://agis.creditsmile.ru/admin/*file*
+// @version      1.1
+// @description  Поворот на 90° влево/вправо и отражение фото клиента: список файлов клиента и «Показать файл» (в т.ч. imgproxy). Только отображение — файл в S3 не меняется.
+// @match        https://agis.creditsmile.ru/admin/agis2/core/file/*/show-file
+// @match        https://agis.creditsmile.ru/admin/user/*/file/list*
 // @match        https://agis.creditsmile.ru/imgproxy/*
-// @match        https://agis.belkacredit.ru/admin/*file*
+// @match        https://agis.belkacredit.ru/admin/agis2/core/file/*/show-file
+// @match        https://agis.belkacredit.ru/admin/user/*/file/list*
 // @match        https://agis.belkacredit.ru/imgproxy/*
-// @match        https://agis.volgazaim.ru/admin/*file*
+// @match        https://agis.volgazaim.ru/admin/agis2/core/file/*/show-file
+// @match        https://agis.volgazaim.ru/admin/user/*/file/list*
 // @match        https://agis.volgazaim.ru/imgproxy/*
-// @match        https://agis.berrycash.ru/admin/*file*
+// @match        https://agis.berrycash.ru/admin/agis2/core/file/*/show-file
+// @match        https://agis.berrycash.ru/admin/user/*/file/list*
 // @match        https://agis.berrycash.ru/imgproxy/*
-// @match        https://agis.moneymania.ru/admin/*file*
+// @match        https://agis.moneymania.ru/admin/agis2/core/file/*/show-file
+// @match        https://agis.moneymania.ru/admin/user/*/file/list*
 // @match        https://agis.moneymania.ru/imgproxy/*
-// @match        https://agis.credit7.ru/admin/*file*
+// @match        https://agis.credit7.ru/admin/agis2/core/file/*/show-file
+// @match        https://agis.credit7.ru/admin/user/*/file/list*
 // @match        https://agis.credit7.ru/imgproxy/*
-// @match        https://agis.credit365.ru/admin/*file*
+// @match        https://agis.credit365.ru/admin/agis2/core/file/*/show-file
+// @match        https://agis.credit365.ru/admin/user/*/file/list*
 // @match        https://agis.credit365.ru/imgproxy/*
-// @match        https://agis.vashcash.ru/admin/*file*
+// @match        https://agis.vashcash.ru/admin/agis2/core/file/*/show-file
+// @match        https://agis.vashcash.ru/admin/user/*/file/list*
 // @match        https://agis.vashcash.ru/imgproxy/*
-// @match        https://agis.ikracredit.ru/admin/*file*
+// @match        https://agis.ikracredit.ru/admin/agis2/core/file/*/show-file
+// @match        https://agis.ikracredit.ru/admin/user/*/file/list*
 // @match        https://agis.ikracredit.ru/imgproxy/*
-// @match        https://agis.zaimix.ru/admin/*file*
+// @match        https://agis.zaimix.ru/admin/agis2/core/file/*/show-file
+// @match        https://agis.zaimix.ru/admin/user/*/file/list*
 // @match        https://agis.zaimix.ru/imgproxy/*
-// @match        https://agis.finrook.ru/admin/*file*
+// @match        https://agis.finrook.ru/admin/agis2/core/file/*/show-file
+// @match        https://agis.finrook.ru/admin/user/*/file/list*
 // @match        https://agis.finrook.ru/imgproxy/*
 // @updateURL    https://raw.githubusercontent.com/vicgor/tampermonkey-scripts/main/scripts/agis-photo-rotate.user.js
 // @downloadURL  https://raw.githubusercontent.com/vicgor/tampermonkey-scripts/main/scripts/agis-photo-rotate.user.js
@@ -36,10 +47,13 @@
 // ==/UserScript==
 
 // Почему @match сужен (README.md «Домены AGIS»: причина сужения — в комментарии):
-//   /admin/*file*  — фото клиента в админке есть только в превью списка файлов (FileAdmin,
-//                    в т.ч. вложенный в карточку клиента …/user/<id>/…/file/list);
-//   /imgproxy/*    — «Показать файл» после RU-23094 редиректит на imgproxy того же хоста.
-//                    Если IMGPROXY_URL на проде — другой хост, этот @match не сработает.
+// панель нужна только на трёх страницах, где верификатор смотрит фото клиента.
+//   /admin/user/<id>/file/list             — список файлов клиента с превью;
+//   /admin/agis2/core/file/<id>/show-file  — «Показать файл», если imgproxy выключен
+//                                            (файл отдаёт само приложение);
+//   /imgproxy/…                            — «Показать файл» после RU-23094 (редирект на
+//                                            imgproxy того же хоста).
+// «*» в @match захватывает и «/», поэтому точная проверка пути — isTargetPath() ниже.
 
 (() => {
   'use strict';
@@ -55,35 +69,55 @@
     return typeof src === 'string' && PHOTO_SRC_RE.test(src);
   }
 
-  // Состояние фото: r — угол 0/90/180/270, f — 1 (как есть) или -1 (отражено по горизонтали).
+  // Страницы, где работает скрипт (см. комментарий над IIFE). Путь без query-строки.
+  const TARGET_PATH_RES = [
+    /^\/admin\/user\/\d+\/file\/list\/?$/,
+    /^\/admin\/agis2\/core\/file\/\d+\/show-file\/?$/,
+    /^\/imgproxy\/./,
+  ];
+
+  function isTargetPath(pathname) {
+    return typeof pathname === 'string' && TARGET_PATH_RES.some((re) => re.test(pathname));
+  }
+
+  // Состояние фото: r — угол в градусах, кратный 90, БЕЗ сворачивания в 0..359;
+  // f — 1 (как есть) или -1 (отражено по горизонтали экрана).
+  //
+  // Картинка на экране — S(f)·Rot(r) (см. transformCss): отражение последнее, по оси экрана.
+  // Отсюда правила:
+  //   «отразить»       — FlipH·S(f)·Rot(r) = S(−f)·Rot(r): меняется только f, угол тот же;
+  //   «вправо/влево»   — Rot(±90)·S(f)·Rot(r) = S(f)·Rot(r ± 90·f): под отражением поворот
+  //                      по часовой на экране — это поворот против часовой в кадре картинки.
+  // Угол не сворачивается по модулю 360 намеренно: transition анимирует разность углов,
+  // и шаг 0 → 270 (вместо 0 → −90) крутил картинку на 270° не в ту сторону.
   const INITIAL_STATE = Object.freeze({ r: 0, f: 1 });
 
   function nextState(state, action) {
     const { r, f } = state || INITIAL_STATE;
     switch (action) {
       case 'right':
-        return { r: (r + 90) % 360, f };
+        return { r: r + 90 * f, f };
       case 'left':
-        return { r: (r + 270) % 360, f };
-      // Отражение экрана по горизонтали поверх Rot(r)·S(f): FlipH·Rot(r) = Rot(−r)·FlipH,
-      // поэтому угол меняет знак — иначе после поворота на 90° картинка отразится по вертикали.
+        return { r: r - 90 * f, f };
       case 'mirror':
-        return { r: (360 - r) % 360, f: -f };
+        return { r, f: -f };
+      // Ближайший к r полный оборот: картинка встаёт как в оригинале, анимация — не больше 180°.
       case 'reset':
-        return { ...INITIAL_STATE };
+        return { r: 360 * Math.round(r / 360) + 0, f: 1 };
       default:
         return { r, f };
     }
   }
 
-  // CSS применяет функции справа налево: сначала scaleX (отражение исходника), потом rotate.
-  // Поворот последний — «влево/вправо» всегда по экрану; «отразить» по экрану даёт nextState.
+  // CSS применяет функции справа налево: сначала rotate в кадре картинки, потом scaleX —
+  // отражение по горизонтали экрана. Одинаковый список функций в каждом состоянии —
+  // transition интерполирует угол и масштаб по отдельности.
   function transformCss({ r, f }) {
-    return `rotate(${r}deg) scaleX(${f})`;
+    return `scaleX(${f}) rotate(${r}deg)`;
   }
 
   function isSideways({ r }) {
-    return r % 180 !== 0;
+    return Math.abs(r) % 180 === 90;
   }
 
   // event.code, а не event.key: клавиша одна и та же в русской и английской раскладке.
@@ -102,7 +136,7 @@
 
   // Тестовый экспорт для vitest — до window-guard'а: в Node window не определён.
   if (typeof process !== 'undefined' && process.versions?.node && typeof module !== 'undefined' && module.exports) {
-    module.exports = { isPhotoSrc, nextState, transformCss, isSideways, actionForKey };
+    module.exports = { isTargetPath, isPhotoSrc, nextState, transformCss, isSideways, actionForKey };
     return;
   }
 
@@ -200,7 +234,10 @@
     log('Действие:', action, state);
   }
 
+  const onTargetPage = () => isTargetPath(location.pathname);
+
   function onMouseOver(event) {
+    if (!onTargetPage()) return;
     const el = event.target;
     if (!isPhoto(el) || el === hovered) return;
     if (hovered && !isImageDocument()) hovered.style.outline = '';
@@ -209,6 +246,7 @@
   }
 
   function onKeyDown(event) {
+    if (!onTargetPage()) return;
     const el = document.activeElement;
     if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
     const action = actionForKey(event);
@@ -287,9 +325,14 @@
     hovered = null;
     document.getElementById(TOOLBAR_ID)?.remove();
 
+    if (!onTargetPage()) {
+      log('Не целевая страница — панель не нужна:', location.pathname);
+      return;
+    }
+
     try {
-      // Панель — только там, где есть фото: на остальных страницах с «file» в пути
-      // (список без картинок, PDF) скрипт ничего не показывает.
+      // Панель — только когда фото есть: список файлов без картинок или PDF на
+      // «Показать файл» — без панели.
       stopExtraObserver = observeAddedElements('img', (img) => {
         if (!routeTokenController.isCurrent(token) || !isPhoto(img)) return;
         ensureToolbar();

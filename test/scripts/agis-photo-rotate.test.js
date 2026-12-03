@@ -1,5 +1,41 @@
 import { describe, it, expect } from 'vitest';
-import { isPhotoSrc, nextState, transformCss, isSideways, actionForKey } from '../../scripts/agis-photo-rotate.user.js';
+import {
+  isTargetPath,
+  isPhotoSrc,
+  nextState,
+  transformCss,
+  isSideways,
+  actionForKey,
+} from '../../scripts/agis-photo-rotate.user.js';
+
+describe('isTargetPath', () => {
+  const path = (url) => new URL(url).pathname;
+
+  it.each([
+    'https://agis.berrycash.ru/admin/agis2/core/file/4218127/show-file',
+    'https://agis.berrycash.ru/admin/user/90847844/file/list',
+    'https://agis.berrycash.ru/admin/user/90847844/file/list?filter%5B_page%5D=2',
+    'https://agis.volgazaim.ru/imgproxy/iKF1yhZfJCKw5njE5PVQmXYhNP4eyBori6OMbwD9DD4/raw:1/exp:1796321144/czM6Ly9wcm9kLWJlbGthY3JlZGl0LnJ1L3VwbG9hZHMvYjk2MTNkOTdjNGMwNTJiMjc4MzhkOWRhMzYyMGViYjIuanBlZw',
+  ])('целевая страница: %s', (url) => {
+    expect(isTargetPath(path(url))).toBe(true);
+  });
+
+  it.each([
+    'https://agis.berrycash.ru/admin/agis2/core/file/list',
+    'https://agis.berrycash.ru/admin/agis2/core/file/4218127/show-file-preview',
+    'https://agis.berrycash.ru/admin/agis2/core/file/4218127/edit',
+    'https://agis.berrycash.ru/admin/user/90847844/edit',
+    'https://agis.berrycash.ru/admin/user/90847844/file/4218127/edit',
+    'https://agis.berrycash.ru/admin/agis2/core/user/profile',
+    'https://agis.berrycash.ru/imgproxy/',
+  ])('не целевая: %s', (url) => {
+    expect(isTargetPath(path(url))).toBe(false);
+  });
+
+  it('не строка', () => {
+    expect(isTargetPath(undefined)).toBe(false);
+  });
+});
 
 describe('isPhotoSrc', () => {
   it('превью из списка файлов', () => {
@@ -26,30 +62,29 @@ describe('nextState', () => {
     expect(nextState(undefined, 'right')).toEqual({ r: 90, f: 1 });
   });
 
-  it('четыре поворота вправо возвращают к 0', () => {
+  it('поворот влево с 0 — −90, а не 270 (иначе анимация крутит на 270° вправо)', () => {
+    expect(nextState({ r: 0, f: 1 }, 'left')).toEqual({ r: -90, f: 1 });
+  });
+
+  it('угол не сворачивается: четвёртый поворот вправо — 360, а не 0', () => {
     let s;
     for (let i = 0; i < 4; i++) s = nextState(s, 'right');
-    expect(s).toEqual({ r: 0, f: 1 });
+    expect(s).toEqual({ r: 360, f: 1 });
   });
 
-  it('поворот влево с 0 — 270', () => {
-    expect(nextState({ r: 0, f: 1 }, 'left')).toEqual({ r: 270, f: 1 });
-  });
-
-  it('отражение меняет знак угла и снимается повторным отражением', () => {
+  it('отражение не меняет угол и снимается повторным отражением', () => {
     const mirrored = nextState({ r: 90, f: 1 }, 'mirror');
-    expect(mirrored).toEqual({ r: 270, f: -1 });
+    expect(mirrored).toEqual({ r: 90, f: -1 });
     expect(nextState(mirrored, 'mirror')).toEqual({ r: 90, f: 1 });
-    expect(nextState({ r: 0, f: 1 }, 'mirror')).toEqual({ r: 0, f: -1 });
   });
 
-  // Матрица, которую даёт transformCss: rotate(r) · scaleX(f) (CSS применяет справа налево).
+  // Матрица, которую даёт transformCss: scaleX(f) · rotate(r) (CSS применяет справа налево).
   // Координаты экрана: y вниз, поэтому rotate(+r) — по часовой стрелке.
   const matrixOf = ({ r, f }) => {
     const rad = (r * Math.PI) / 180;
     const c = Math.round(Math.cos(rad));
     const s = Math.round(Math.sin(rad));
-    return noNegZero([c * f, -s, s * f, c]); // [a, b, c, d] для [[a, b], [c, d]]
+    return noNegZero([f * c, -f * s, s, c]); // [a, b, c, d] для [[a, b], [c, d]]
   };
   // toEqual различает +0 и -0 (Object.is), а -0 здесь — артефакт умножения, не другой угол.
   const noNegZero = (m) => m.map((x) => x + 0);
@@ -57,7 +92,8 @@ describe('nextState', () => {
   const FLIP_H = [-1, 0, 0, 1];
   const ROT_CW = [0, -1, 1, 0];
   const ROT_CCW = [0, 1, -1, 0];
-  const ALL_STATES = [0, 90, 180, 270].flatMap((r) => [1, -1].map((f) => ({ r, f })));
+  // Углы и за пределами 0..359 — после нескольких поворотов в одну сторону.
+  const ALL_STATES = [-450, -180, -90, 0, 90, 180, 270, 360, 630].flatMap((r) => [1, -1].map((f) => ({ r, f })));
 
   it.each(ALL_STATES)('из %o «отразить» зеркалит по горизонтали экрана', (state) => {
     expect(matrixOf(nextState(state, 'mirror'))).toEqual(mul(FLIP_H, matrixOf(state)));
@@ -68,8 +104,17 @@ describe('nextState', () => {
     expect(matrixOf(nextState(state, 'left'))).toEqual(mul(ROT_CCW, matrixOf(state)));
   });
 
-  it('сброс', () => {
-    expect(nextState({ r: 180, f: -1 }, 'reset')).toEqual({ r: 0, f: 1 });
+  // Анимация: transition интерполирует угол линейно, поэтому видимый поворот = разность углов.
+  it.each(ALL_STATES)('из %o поворот анимируется ровно на 90°, отражение — без вращения', (state) => {
+    expect(Math.abs(nextState(state, 'right').r - state.r)).toBe(90);
+    expect(Math.abs(nextState(state, 'left').r - state.r)).toBe(90);
+    expect(nextState(state, 'mirror').r).toBe(state.r);
+  });
+
+  it.each(ALL_STATES)('из %o сброс — исходная картинка, вращение не больше 180°', (state) => {
+    const reset = nextState(state, 'reset');
+    expect(matrixOf(reset)).toEqual(matrixOf({ r: 0, f: 1 }));
+    expect(Math.abs(reset.r - state.r)).toBeLessThanOrEqual(180);
   });
 
   it('неизвестное действие не меняет состояние', () => {
@@ -78,12 +123,21 @@ describe('nextState', () => {
 });
 
 describe('transformCss / isSideways', () => {
-  it('отражение применяется до поворота (scaleX правее rotate)', () => {
-    expect(transformCss({ r: 90, f: -1 })).toBe('rotate(90deg) scaleX(-1)');
+  it('отражение применяется после поворота (scaleX левее rotate)', () => {
+    expect(transformCss({ r: -90, f: -1 })).toBe('scaleX(-1) rotate(-90deg)');
   });
 
-  it('боком только 90 и 270', () => {
-    expect([0, 90, 180, 270].map((r) => isSideways({ r }))).toEqual([false, true, false, true]);
+  it('боком — нечётное число четвертей, в т.ч. отрицательные углы', () => {
+    expect([0, 90, 180, 270, 360, -90, -180, -270].map((r) => isSideways({ r }))).toEqual([
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+    ]);
   });
 });
 
