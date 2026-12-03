@@ -36,10 +36,36 @@ describe('nextState', () => {
     expect(nextState({ r: 0, f: 1 }, 'left')).toEqual({ r: 270, f: 1 });
   });
 
-  it('отражение не меняет угол и снимается повторным отражением', () => {
+  it('отражение меняет знак угла и снимается повторным отражением', () => {
     const mirrored = nextState({ r: 90, f: 1 }, 'mirror');
-    expect(mirrored).toEqual({ r: 90, f: -1 });
+    expect(mirrored).toEqual({ r: 270, f: -1 });
     expect(nextState(mirrored, 'mirror')).toEqual({ r: 90, f: 1 });
+    expect(nextState({ r: 0, f: 1 }, 'mirror')).toEqual({ r: 0, f: -1 });
+  });
+
+  // Матрица, которую даёт transformCss: rotate(r) · scaleX(f) (CSS применяет справа налево).
+  // Координаты экрана: y вниз, поэтому rotate(+r) — по часовой стрелке.
+  const matrixOf = ({ r, f }) => {
+    const rad = (r * Math.PI) / 180;
+    const c = Math.round(Math.cos(rad));
+    const s = Math.round(Math.sin(rad));
+    return noNegZero([c * f, -s, s * f, c]); // [a, b, c, d] для [[a, b], [c, d]]
+  };
+  // toEqual различает +0 и -0 (Object.is), а -0 здесь — артефакт умножения, не другой угол.
+  const noNegZero = (m) => m.map((x) => x + 0);
+  const mul = ([a, b, c, d], [e, f, g, h]) => noNegZero([a * e + b * g, a * f + b * h, c * e + d * g, c * f + d * h]);
+  const FLIP_H = [-1, 0, 0, 1];
+  const ROT_CW = [0, -1, 1, 0];
+  const ROT_CCW = [0, 1, -1, 0];
+  const ALL_STATES = [0, 90, 180, 270].flatMap((r) => [1, -1].map((f) => ({ r, f })));
+
+  it.each(ALL_STATES)('из %o «отразить» зеркалит по горизонтали экрана', (state) => {
+    expect(matrixOf(nextState(state, 'mirror'))).toEqual(mul(FLIP_H, matrixOf(state)));
+  });
+
+  it.each(ALL_STATES)('из %o «вправо»/«влево» поворачивают по/против часовой на экране', (state) => {
+    expect(matrixOf(nextState(state, 'right'))).toEqual(mul(ROT_CW, matrixOf(state)));
+    expect(matrixOf(nextState(state, 'left'))).toEqual(mul(ROT_CCW, matrixOf(state)));
   });
 
   it('сброс', () => {
@@ -74,6 +100,7 @@ describe('actionForKey', () => {
     expect(actionForKey({ code: 'KeyR', ctrlKey: true })).toBeNull();
     expect(actionForKey({ code: 'KeyL', altKey: true })).toBeNull();
     expect(actionForKey({ code: 'KeyM', metaKey: true })).toBeNull();
+    expect(actionForKey({ code: 'Digit0', shiftKey: true })).toBeNull();
   });
 
   it('прочие клавиши', () => {

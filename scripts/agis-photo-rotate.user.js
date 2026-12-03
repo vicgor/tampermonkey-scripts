@@ -65,8 +65,10 @@
         return { r: (r + 90) % 360, f };
       case 'left':
         return { r: (r + 270) % 360, f };
+      // Отражение экрана по горизонтали поверх Rot(r)·S(f): FlipH·Rot(r) = Rot(−r)·FlipH,
+      // поэтому угол меняет знак — иначе после поворота на 90° картинка отразится по вертикали.
       case 'mirror':
-        return { r, f: -f };
+        return { r: (360 - r) % 360, f: -f };
       case 'reset':
         return { ...INITIAL_STATE };
       default:
@@ -74,8 +76,8 @@
     }
   }
 
-  // scaleX правее rotate: сначала отражение, потом поворот — «отразить» всегда зеркалит
-  // по горизонтали экрана, а не по повёрнутой оси картинки.
+  // CSS применяет функции справа налево: сначала scaleX (отражение исходника), потом rotate.
+  // Поворот последний — «влево/вправо» всегда по экрану; «отразить» по экрану даёт nextState.
   function transformCss({ r, f }) {
     return `rotate(${r}deg) scaleX(${f})`;
   }
@@ -94,7 +96,7 @@
   };
 
   function actionForKey(event) {
-    if (!event || event.ctrlKey || event.altKey || event.metaKey) return null;
+    if (!event || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return null;
     return KEY_ACTIONS[event.code] || null;
   }
 
@@ -157,6 +159,18 @@
     return photos.length === 1 ? photos[0] : null;
   }
 
+  // transform не меняет layout box: если просмотрщик браузера прижимает картинку к верху,
+  // повёрнутая вокруг центра широкая картинка уходит в отрицательные координаты, и её не
+  // прокрутить. Центрируем flex'ом, но через margin:auto у картинки, а не justify-content:
+  // при увеличении кликом (зум просмотрщика) лишнее уходит вправо/вниз, где есть прокрутка.
+  function centerImageDocument() {
+    const { body } = document;
+    if (!body || body.dataset.tmPhotoRotateCentered) return;
+    body.dataset.tmPhotoRotateCentered = '1';
+    Object.assign(body.style, { display: 'flex', minHeight: '100vh', margin: '0' });
+    for (const img of photosOnPage()) img.style.margin = 'auto';
+  }
+
   // Стили — через CSSOM (element.style), не <style>: inline-стили style-src CSP не режет,
   // а заголовки imgproxy на вкладке «Показать файл» мы не контролируем.
   function applyState(img, state) {
@@ -167,6 +181,7 @@
       transform: transformCss(state),
     });
     if (isImageDocument()) {
+      centerImageDocument();
       // Повёрнутая на 90° картинка не должна вылезать за окно: меняем ограничения местами.
       const sideways = isSideways(state);
       img.style.maxWidth = sideways ? '100vh' : '100vw';
@@ -226,8 +241,13 @@
         cursor: 'pointer',
         minWidth: '32px',
         height: '28px',
+        padding: '0',
         border: '0',
         borderRadius: '4px',
+        // Явно: глобальные стили AdminLTE и тёмная тема браузера не должны перекрасить кнопки.
+        background: '#fff',
+        color: '#333',
+        font: 'inherit',
       });
       // mousedown: не забираем фокус и не сбрасываем hovered до клика.
       button.addEventListener('mousedown', (e) => e.preventDefault());
@@ -260,6 +280,12 @@
     stopExtraObserverIfAny();
     cleanupRoute();
     log('Инициализация:', reason);
+
+    // Новый маршрут: панель и подсветка прошлой страницы не нужны — observer ниже вернёт
+    // панель, если фото на новой странице есть.
+    if (hovered) hovered.style.outline = '';
+    hovered = null;
+    document.getElementById(TOOLBAR_ID)?.remove();
 
     try {
       // Панель — только там, где есть фото: на остальных страницах с «file» в пути
