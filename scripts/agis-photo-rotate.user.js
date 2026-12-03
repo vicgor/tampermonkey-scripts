@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AGIS - rotate / mirror client photos
 // @namespace    agis.photo.rotate
-// @version      1.0
+// @version      1.1
 // @description  Поворот на 90° влево/вправо и отражение фото клиента: превью в списке файлов и вкладка «Показать файл» (imgproxy). Только отображение — файл в S3 не меняется.
 // @match        https://agis.creditsmile.ru/admin/*file*
 // @match        https://agis.creditsmile.ru/imgproxy/*
@@ -55,35 +55,44 @@
     return typeof src === 'string' && PHOTO_SRC_RE.test(src);
   }
 
-  // Состояние фото: r — угол 0/90/180/270, f — 1 (как есть) или -1 (отражено по горизонтали).
+  // Состояние фото: r — угол в градусах, кратный 90, БЕЗ сворачивания в 0..359;
+  // f — 1 (как есть) или -1 (отражено по горизонтали экрана).
+  //
+  // Картинка на экране — S(f)·Rot(r) (см. transformCss): отражение последнее, по оси экрана.
+  // Отсюда правила:
+  //   «отразить»       — FlipH·S(f)·Rot(r) = S(−f)·Rot(r): меняется только f, угол тот же;
+  //   «вправо/влево»   — Rot(±90)·S(f)·Rot(r) = S(f)·Rot(r ± 90·f): под отражением поворот
+  //                      по часовой на экране — это поворот против часовой в кадре картинки.
+  // Угол не сворачивается по модулю 360 намеренно: transition анимирует разность углов,
+  // и шаг 0 → 270 (вместо 0 → −90) крутил картинку на 270° не в ту сторону.
   const INITIAL_STATE = Object.freeze({ r: 0, f: 1 });
 
   function nextState(state, action) {
     const { r, f } = state || INITIAL_STATE;
     switch (action) {
       case 'right':
-        return { r: (r + 90) % 360, f };
+        return { r: r + 90 * f, f };
       case 'left':
-        return { r: (r + 270) % 360, f };
-      // Отражение экрана по горизонтали поверх Rot(r)·S(f): FlipH·Rot(r) = Rot(−r)·FlipH,
-      // поэтому угол меняет знак — иначе после поворота на 90° картинка отразится по вертикали.
+        return { r: r - 90 * f, f };
       case 'mirror':
-        return { r: (360 - r) % 360, f: -f };
+        return { r, f: -f };
+      // Ближайший к r полный оборот: картинка встаёт как в оригинале, анимация — не больше 180°.
       case 'reset':
-        return { ...INITIAL_STATE };
+        return { r: 360 * Math.round(r / 360) + 0, f: 1 };
       default:
         return { r, f };
     }
   }
 
-  // CSS применяет функции справа налево: сначала scaleX (отражение исходника), потом rotate.
-  // Поворот последний — «влево/вправо» всегда по экрану; «отразить» по экрану даёт nextState.
+  // CSS применяет функции справа налево: сначала rotate в кадре картинки, потом scaleX —
+  // отражение по горизонтали экрана. Одинаковый список функций в каждом состоянии —
+  // transition интерполирует угол и масштаб по отдельности.
   function transformCss({ r, f }) {
-    return `rotate(${r}deg) scaleX(${f})`;
+    return `scaleX(${f}) rotate(${r}deg)`;
   }
 
   function isSideways({ r }) {
-    return r % 180 !== 0;
+    return Math.abs(r) % 180 === 90;
   }
 
   // event.code, а не event.key: клавиша одна и та же в русской и английской раскладке.
